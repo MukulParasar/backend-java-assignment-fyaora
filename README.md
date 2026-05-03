@@ -1,0 +1,225 @@
+# Fyaora – Back-End (Java) Engineering Assignment
+
+A Spring Boot 3.x REST API implementing two tasks: a **Text Replacement API** and a **Weather Forecast API** backed by an H2 in-memory database.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Language | Java 17 |
+| Framework | Spring Boot 3.5 |
+| Persistence | Spring Data JPA + H2 (in-memory) |
+| HTTP Client | RestTemplate |
+| Validation | Jakarta Bean Validation |
+| Testing | JUnit 5, Mockito, MockMvc |
+| Build | Maven 3.x |
+
+---
+
+## Prerequisites
+
+- Java 17+
+- Maven 3.x
+
+---
+
+## Running the Application
+
+```bash
+# Clone the repository
+git clone https://github.com/your-username/your-repo.git
+cd your-repo
+
+# Build and run
+mvn spring-boot:run
+```
+
+The server starts on **http://localhost:8080**. All endpoints are prefixed with `/api/v1`.
+
+> An H2 console is available at `http://localhost:8080/api/v1/h2-console`  
+> JDBC URL: `jdbc:h2:mem:forecastdb` | User: `sa` | Password: *(empty)*
+
+---
+
+## Running the Tests
+
+```bash
+mvn test
+```
+
+---
+
+## API Reference
+
+### Task 1 — Text Replacement
+
+**`GET /api/v1/replace?text={value}`**
+
+Transforms the input string based on its length:
+
+| Length | Behaviour | Example |
+|---|---|---|
+| < 2 | `400 Bad Request` | `"a"` → 400 |
+| = 2 | `200 OK` with empty body | `"hi"` → `""` |
+| > 2 | Replaces first char with `*`, last with `$` | `"elephant"` → `"*lephan$"` |
+
+Works with letters, numbers, spaces, and special characters.
+
+**Example requests:**
+
+```bash
+curl "http://localhost:8080/api/v1/replace?text=elephant"
+# Response: *lephan$
+
+curl "http://localhost:8080/api/v1/replace?text=abc%2320xyz"
+# Response: *bc#20xy$
+
+curl "http://localhost:8080/api/v1/replace?text=hi"
+# Response: (empty body, 200 OK)
+
+curl "http://localhost:8080/api/v1/replace?text=a"
+# Response: 400 Bad Request
+```
+
+---
+
+### Task 2 — Forecast
+
+**`POST /api/v1/forcast`**
+
+Fetches live hourly forecast data from the [Open-Meteo API](https://api.open-meteo.com), extracts the daily **maximum** values for the requested metrics, and persists them to the database against today's date (upserts on repeated calls).
+
+**Request body** — all three fields are mandatory (`true` or `false`):
+
+```json
+{
+  "addTemprature": true,
+  "addHumidity": false,
+  "addWindSpeed": true
+}
+```
+
+> Note: `addTemprature` preserves the original spec spelling.
+
+**Success response `200 OK`:**
+
+```json
+{
+  "date": "2025-09-11",
+  "maxTemperature": 32.5,
+  "maxHumidity": null,
+  "maxWindSpeed": 18.2
+}
+```
+
+Fields set to `false` in the request are stored and returned as `null`.
+
+**Error responses:**
+
+| Scenario | Status | `error` field |
+|---|---|---|
+| Missing/null request field | `400` | `Bad Request` |
+| External API unreachable | `502` | `Upstream API Unreachable` |
+| Any other failure | `500` | `Internal Server Error` |
+
+**Error response format:**
+
+```json
+{
+  "timestamp": "2025-09-11T01:32:01.493523327",
+  "status": 502,
+  "error": "Upstream API Unreachable",
+  "message": "Connection to the upstream is unreachable",
+  "path": "/api/v1/forcast"
+}
+```
+
+**Example request:**
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/forcast" \
+  -H "Content-Type: application/json" \
+  -d '{"addTemprature": true, "addHumidity": true, "addWindSpeed": true}'
+```
+
+---
+
+## Project Structure
+
+```
+src/
+├── main/java/com/assignment/
+│   ├── CodingAssignmentApplication.java   # Entry point
+│   ├── config/
+│   │   └── AppConfig.java                 # RestTemplate bean
+│   ├── controller/
+│   │   ├── TextReplaceController.java     # GET /replace
+│   │   └── ForcastController.java         # POST /forcast
+│   ├── service/
+│   │   ├── TextReplaceService.java        # Replacement logic
+│   │   └── ForecastService.java           # API call + DB persistence
+│   ├── repository/
+│   │   └── ForecastRepository.java        # JPA repository
+│   ├── model/
+│   │   └── ForecastRecord.java            # JPA entity
+│   ├── dto/
+│   │   ├── ForecastRequest.java           # Request body DTO
+│   │   ├── ForecastResponse.java          # Response body DTO
+│   │   └── OpenMeteoResponse.java         # External API response DTO
+│   └── exception/
+│       ├── GlobalExceptionHandler.java    # Centralised error handling
+│       ├── UpstreamApiException.java      # 502 trigger
+│       └── ErrorResponse.java            # Structured error body
+│
+└── test/java/com/assignment/
+    ├── service/
+    │   ├── TextReplaceServiceTest.java    # 12 unit tests
+    │   └── ForecastServiceTest.java       # 10 unit tests
+    ├── controller/
+    │   ├── TextReplaceControllerTest.java # 5 MockMvc tests
+    │   └── ForcastControllerTest.java     # 8 MockMvc tests
+    ├── repository/
+    │   └── ForecastRepositoryTest.java    # 5 @DataJpaTest tests
+    └── integration/
+        └── ForecastIntegrationTest.java   # 11 end-to-end tests
+```
+
+---
+
+## Database Schema
+
+The schema is auto-generated by Hibernate on startup. No migration scripts are required.
+
+```sql
+CREATE TABLE forecast_record (
+    id               BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    date             DATE   NOT NULL,
+    max_temperature  DOUBLE,
+    max_humidity     DOUBLE,
+    max_wind_speed   DOUBLE
+);
+```
+
+Calling `POST /forcast` multiple times on the same day **updates** the existing record rather than creating duplicates (upsert by date).
+
+---
+
+## External API
+
+The forecast data is sourced from the public Open-Meteo API — no API key required:
+
+```
+https://api.open-meteo.com/v1/forecast
+  ?latitude=52.52
+  &longitude=13.41
+  &current=temperature_2m,wind_speed_10m
+  &hourly=temperature_2m,relative_humidity_2m,wind_speed_10m
+```
+
+The URL is configurable via `application.properties`:
+
+```properties
+forecast.api.url=https://api.open-meteo.com/v1/forecast?...
+```
